@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>YouTube Thumbnail Renderer</title>
+    <!-- Author: Amarshafan M (AmarFX) | https://github.com/amarshafan-m | https://fx.amarshafan.in -->
+    <style>
+      /* Bundled & local weights populated dynamically by render_yt.py via <style id="font-css"> */
+      :root {
+        --bg: #12141a;
+        --acc: #2b66f6;
+        --acc2: #4381ff;
+        --accrgb: 43, 102, 246;
+        --acc2rgb: 67, 129, 255;
+        --boxbg: #2b66f6;
+        --boxfg: #ffffff;
+        --pillbg: #10b981;
+        --pillfg: #05110d;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--bg);
+        font-family: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        color: #ffffff;
+      }
+      #stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--bg);
+        perspective: 1800px;
+      }
+      #bg-img {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+        object-fit: cover;
+        pointer-events: none;
+      }
+      #bg-glow {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #bg-vignette {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(125% 95% at 50% 48%, rgba(0, 0, 0, 0) 52%, rgba(5, 6, 10, 0.56) 100%),
+          linear-gradient(90deg, rgba(10, 12, 18, 0.58) 0%, rgba(10, 12, 18, 0) 48%);
+        pointer-events: none;
+      }
+
+      /* Left Copy Column inside strict YouTube Safe Margins (left >= 96px, top >= 72px, bottom <= 1008px) */
+      .copy-col {
+        position: absolute;
+        left: 96px;
+        top: 104px;
+        width: 810px;
+        bottom: 92px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: flex-start;
+        z-index: 10;
+      }
+      .copy-col.centered-top {
+        left: 96px;
+        right: 96px;
+        width: auto;
+        top: 76px;
+        bottom: auto;
+        align-items: flex-start;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        padding: 15px 30px;
+        border-radius: 16px;
+        background: var(--pillbg);
+        color: var(--pillfg);
+        font-family: "JetBrains Mono", monospace;
+        font-size: 36px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+        margin-bottom: 28px;
+        white-space: nowrap;
+      }
+      .pill-dot {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: currentColor;
+        opacity: 0.9;
+      }
+      .headline-stack {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 14px;
+        width: 100%;
+      }
+      .hl-line {
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        line-height: 0.98;
+        color: #ffffff;
+        text-shadow: 0 14px 44px rgba(0, 0, 0, 0.58);
+        white-space: nowrap;
+      }
+      .hl-box {
+        display: inline-block;
+        padding: 10px 30px 14px;
+        border-radius: 22px;
+        background: var(--boxbg);
+        color: var(--boxfg);
+        font-weight: 900;
+        letter-spacing: -0.04em;
+        line-height: 0.98;
+        box-shadow:
+          inset 0 2px 0 rgba(255, 255, 255, 0.24),
+          0 0 68px rgba(var(--accrgb), 0.52),
+          0 22px 54px rgba(0, 0, 0, 0.5);
+        white-space: nowrap;
+      }
+      .meta-row {
+        margin-top: 34px;
+        display: inline-flex;
+        align-items: center;
+        gap: 18px;
+        padding: 14px 26px;
+        border-radius: 16px;
+        background: rgba(18, 20, 26, 0.9);
+        border: 2px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+        white-space: nowrap;
+      }
+      .meta-logo {
+        width: 44px;
+        height: 44px;
+        object-fit: contain;
+        flex-shrink: 0;
+      }
+      .meta-text {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 30px;
+        font-weight: 700;
+        color: #e6ecf8;
+        letter-spacing: 0.01em;
+      }
+      .meta-text .acc {
+        color: var(--acc2);
+      }
+
+      /* Right Hero Composition Stage (clear of x>=1520,y>=885 YouTube duration pill overlay) */
+      .hero-stage {
+        position: absolute;
+        left: 880px;
+        top: 68px;
+        width: 950px;
+        height: 920px;
+        transform-style: preserve-3d;
+        z-index: 6;
+      }
+      .ui-card {
+        position: absolute;
+        border-radius: 24px;
+        overflow: hidden;
+        background: #181b21;
+        border: 2.5px solid rgba(var(--acc2rgb), 0.58);
+        box-shadow:
+          0 48px 110px rgba(0, 0, 0, 0.68),
+          0 0 80px rgba(var(--accrgb), 0.34);
+      }
+      .ui-card img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top left;
+        display: block;
+      }
+      .ui-card.back {
+        z-index: 2;
+        opacity: 0.92;
+        border-color: rgba(255, 255, 255, 0.18);
+      }
+      .ui-card.front {
+        z-index: 4;
+      }
+      .brand-hero-mark {
+        position: absolute;
+        object-fit: contain;
+        z-index: 8;
+        filter: drop-shadow(0 28px 64px rgba(var(--accrgb), 0.62));
+      }
+      .person-cut {
+        position: absolute;
+        z-index: 5;
+        filter: contrast(1.04) brightness(1.03) drop-shadow(0 24px 60px rgba(0, 0, 0, 0.65));
+      }
+
+      /* Floating Tilted Feature / Brand Tiles (inspired by reel-cover) */
+      .tile {
+        position: absolute;
+        width: 168px;
+        height: 168px;
+        border-radius: 34px;
+        background: linear-gradient(180deg, #1e2330 0%, #12151e 100%);
+        border: 2px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 26px 56px rgba(0, 0, 0, 0.66);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        z-index: 12;
+      }
+      .tile.glow {
+        border: 3px solid rgba(var(--acc2rgb), 0.92);
+        box-shadow:
+          0 0 48px rgba(var(--accrgb), 0.55),
+          0 26px 56px rgba(0, 0, 0, 0.66);
+      }
+      .tile.pr {
+        background: linear-gradient(160deg, #04046e 0%, #000048 100%);
+        border: 3px solid #4381ff;
+      }
+      .tile-label {
+        position: absolute;
+        top: 178px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 26px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        white-space: nowrap;
+        text-shadow: 0 4px 16px rgba(0, 0, 0, 0.9);
+      }
+      /* Focus / click callout badge inside UI */
+      .callout-ring {
+        position: absolute;
+        border-radius: 18px;
+        border: 4px solid #10b981;
+        box-shadow:
+          0 0 0 4px rgba(16, 185, 129, 0.25),
+          0 0 38px rgba(16, 185, 129, 0.65);
+        z-index: 11;
+        pointer-events: none;
+      }
+      .callout-tag {
+        position: absolute;
+        padding: 10px 22px;
+        border-radius: 999px;
+        background: #10b981;
+        color: #05120d;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 28px;
+        font-weight: 800;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+        white-space: nowrap;
+        z-index: 13;
+      }
+    </style>
+    <style id="font-css"></style>
+  </head>
+  <body>
+    <div id="stage">
+      <img id="bg-img" src="bg_16x9.png" alt="" />
+      <div id="bg-glow"></div>
+      <div id="bg-vignette"></div>
+
+      <div id="hero-stage" class="hero-stage"></div>
+
+      <div id="copy-col" class="copy-col">
+        <div id="pill" class="pill"><span class="pill-dot"></span><span id="pill-text"></span></div>
+        <div id="headline-stack" class="headline-stack">
+          <div id="l1" class="hl-line"></div>
+          <div id="box" class="hl-box"></div>
+          <div id="l3" class="hl-line"></div>
+        </div>
+        <div id="meta-row" class="meta-row">
+          <img id="meta-logo" class="meta-logo" src="" alt="" />
+          <div id="meta-text" class="meta-text"></div>
+        </div>
+      </div>
+
+      <div id="tiles-layer"></div>
+    </div>
+
+    <script>
+      function tileSVG(t) {
+        if (t.kind === "pr") {
+          return `<div style="font:800 84px/1 'Inter Tight',sans-serif;color:#4381ff;letter-spacing:-0.04em">Pr</div>`;
+        }
+        if (t.kind === "swatches") {
+          return `<div style="display:grid;grid-template-columns:46px 46px;gap:12px">
+            <span style="width:46px;height:46px;border-radius:12px;background:#4285F4"></span>
+            <span style="width:46px;height:46px;border-radius:12px;background:#EA4335"></span>
+            <span style="width:46px;height:46px;border-radius:12px;background:#FBBC05"></span>
+            <span style="width:46px;height:46px;border-radius:12px;background:#34A853"></span>
+          </div>`;
+        }
+        if (t.kind === "aa") {
+          return `<div style="font:800 76px/1 'Inter Tight',sans-serif;color:#fff;letter-spacing:-0.04em">Aa</div>`;
+        }
+        if (t.kind === "audio") {
+          return `<div style="display:flex;align-items:center;gap:10px;height:78px">
+            ${[34, 68, 50, 82, 44].map((h) => `<span style="width:12px;height:${h}px;border-radius:6px;background:#4381ff"></span>`).join("")}
+          </div>`;
+        }
+        if (t.kind === "free") {
+          return `<div style="font:800 44px/1 'JetBrains Mono',monospace;color:#10b981;letter-spacing:-0.02em">FREE</div>`;
+        }
+        if (t.kind === "brandbase" || t.kind === "image") {
+          return `<img src="${t.src}" style="width:118px;height:118px;object-fit:contain" />`;
+        }
+        if (t.kind === "youtube") {
+          return `<svg width="112" height="112" viewBox="0 0 100 100"><rect x="4" y="18" width="92" height="64" rx="18" fill="#FF0033"/><path d="M42 36 L64 50 L42 64 Z" fill="#fff"/></svg>`;
+        }
+        return `<div style="font:800 ${t.size || 46}px/1 'Inter Tight',sans-serif;color:#fff;text-align:center">${t.text || ""}</div>`;
+      }
+
+      window.buildThumbnail = async function (c) {
+        const rootStyle = document.documentElement.style;
+        if (c.bg) rootStyle.setProperty("--bg", c.bg);
+        if (c.accent) {
+          rootStyle.setProperty("--acc", c.accent);
+          const h = c.accent.replace("#", "");
+          rootStyle.setProperty("--accrgb", [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).join(","));
+        }
+        if (c.accent2) {
+          rootStyle.setProperty("--acc2", c.accent2);
+          const h2 = c.accent2.replace("#", "");
+          rootStyle.setProperty("--acc2rgb", [0, 2, 4].map((i) => parseInt(h2.slice(i, i + 2), 16)).join(","));
+        }
+        if (c.boxBg) rootStyle.setProperty("--boxbg", c.boxBg);
+        if (c.boxFg) rootStyle.setProperty("--boxfg", c.boxFg);
+        if (c.pillBg) rootStyle.setProperty("--pillbg", c.pillBg);
+        if (c.pillFg) rootStyle.setProperty("--pillfg", c.pillFg);
+
+        if (c.glowCss) document.getElementById("bg-glow").style.background = c.glowCss;
+
+        // Copy column placement
+        const copy = document.getElementById("copy-col");
+        if (c.copyStyle) Object.assign(copy.style, c.copyStyle);
+
+        const pill = document.getElementById("pill");
+        if (c.pill) {
+          document.getElementById("pill-text").textContent = c.pill;
+          if (!c.pillDot) pill.querySelector(".pill-dot").style.display = "none";
+        } else {
+          pill.style.display = "none";
+        }
+
+        const l1 = document.getElementById("l1");
+        const box = document.getElementById("box");
+        const l3 = document.getElementById("l3");
+        if (c.l1) {
+          l1.innerHTML = c.l1;
+          l1.style.fontSize = (c.l1Size || 104) + "px";
+        } else {
+          l1.style.display = "none";
+        }
+        if (c.box) {
+          box.innerHTML = c.box;
+          box.style.fontSize = (c.boxSize || 124) + "px";
+        } else {
+          box.style.display = "none";
+        }
+        if (c.l3) {
+          l3.innerHTML = c.l3;
+          l3.style.fontSize = (c.l3Size || 98) + "px";
+        } else {
+          l3.style.display = "none";
+        }
+
+        const metaRow = document.getElementById("meta-row");
+        if (c.metaText) {
+          document.getElementById("meta-text").innerHTML = c.metaText;
+          const mLogo = document.getElementById("meta-logo");
+          if (c.metaLogo) mLogo.src = c.metaLogo;
+          else mLogo.style.display = "none";
+        } else {
+          metaRow.style.display = "none";
+        }
+
+        // Hero elements (person cutout, UI cards, brand hero mark, focus callout)
+        const hero = document.getElementById("hero-stage");
+        if (c.heroStyle) Object.assign(hero.style, c.heroStyle);
+        let hHTML = "";
+        if (c.personCut) {
+          const p = c.personCut;
+          hHTML += `<img class="person-cut" src="${p.src}" style="left:${p.left}px;top:${p.top}px;height:${p.height}px;width:auto" />`;
+        }
+        for (const card of c.uiCards || []) {
+          const cls = card.layer === "back" ? "ui-card back" : "ui-card front";
+          const objPos = card.objectPosition || "top left";
+          const cardCallout = card.callout
+            ? `<div class="callout-ring" style="left:${card.callout.left};top:${card.callout.top};width:${card.callout.width};height:${card.callout.height}"></div>`
+            : "";
+          hHTML += `<div class="${cls}" style="left:${card.left}px;top:${card.top}px;width:${card.width}px;height:${card.height}px;transform:${card.transform || "none"}"><img src="${card.src}" style="object-position:${objPos}" />${cardCallout}</div>`;
+        }
+        if (c.heroMark) {
+          const m = c.heroMark;
+          hHTML += `<img class="brand-hero-mark" src="${m.src}" style="left:${m.left}px;top:${m.top}px;width:${m.width}px;height:${m.height}px;transform:${m.transform || "none"}" />`;
+        }
+        if (c.callout) {
+          const k = c.callout;
+          hHTML += `<div class="callout-ring" style="left:${k.left}px;top:${k.top}px;width:${k.width}px;height:${k.height}px;transform:${k.transform || "none"}"></div>`;
+          if (k.tag) {
+            hHTML += `<div class="callout-tag" style="left:${k.tagLeft}px;top:${k.tagTop}px">${k.tag}</div>`;
+          }
+        }
+        hero.innerHTML = hHTML;
+
+        // Floating tilted tiles (absolute against #stage safe coords)
+        const tLayer = document.getElementById("tiles-layer");
+        tLayer.innerHTML = (c.tiles || [])
+          .map((t) => {
+            const cls = `tile ${t.glow ? "glow" : ""} ${t.kind === "pr" ? "pr" : ""}`;
+            const rot = t.rotate || 0;
+            const sc = t.scale || 1;
+            const lab = t.label
+              ? `<div class="tile-label" style="color:${t.labelColor || "#fff"}">${t.label}</div>`
+              : "";
+            return `<div class="${cls}" style="left:${t.left}px;top:${t.top}px;transform:rotate(${rot}deg) scale(${sc})">${tileSVG(t)}${lab}</div>`;
+          })
+          .join("");
+
+        await document.fonts.ready;
+
+        // Auto-fit headline lines strictly inside the left column maxWidth without touching right stage
+        const maxW = c.copyMaxWidth || 790;
+        for (const el of [l1, box, l3]) {
+          if (el.style.display === "none") continue;
+          let fs = parseFloat(el.style.fontSize);
+          while (el.getBoundingClientRect().width > maxW && fs > 48) {
+            fs -= 2;
+            el.style.fontSize = fs + "px";
+          }
+        }
+
+        // Wait for all images to decode cleanly before Chrome screenshot
+        const imgs = Array.from(document.querySelectorAll("img"));
+        await Promise.all(
+          imgs.map((img) =>
+            img.getAttribute("src")
+              ? img.decode().catch(() => {})
+              : Promise.resolve()
+          )
+        );
+      };
+    </script>
+  </body>
+</html>
